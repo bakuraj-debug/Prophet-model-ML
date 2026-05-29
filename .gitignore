@@ -1,0 +1,33 @@
+# Python Caches & Compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# OS/IDE settings
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Frontend (Dashboard) dependencies and builds
+dashboard/node_modules/
+dashboard/dist/
+dashboard/.env
+dashboard/.env.local
+dashboard/.env.development.local
+dashboard/.env.test.local
+dashboard/.env.production.local
+dashboard/npm-debug.log*
+dashboard/yarn-debug.log*
+dashboard/yarn-error.log*
+dashboard/pnpm-debug.log*
+
+# Forecast outputs
+forecast_output.json
