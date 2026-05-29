@@ -39,6 +39,7 @@ export default function PredictiveIntelligencePlatform() {
   const [selectedPoint, setSelectedPoint] = useState(null);
   const [targetCi, setTargetCi] = useState("VertexO");
   const [selectedApp, setSelectedApp] = useState("VertexO");
+  const [activeTicket, setActiveTicket] = useState(null);
   
   // New features for Fortune 5 Company grade requirements:
   const [granularity, setGranularity] = useState("hourly"); // 'hourly', 'daily', 'weekly'
@@ -110,6 +111,7 @@ export default function PredictiveIntelligencePlatform() {
         setStatus(payload.forecast_status);
         setMetadata(payload.metadata);
         setTargetCi(payload.target_ci || app);
+        setActiveTicket(payload.ticket);
       } else {
         throw new Error("API returned failure status");
       }
@@ -388,9 +390,9 @@ export default function PredictiveIntelligencePlatform() {
       
       {/* 3. DYNAMIC BLAST RADIUS ALERT BANNER */}
       {status === 'CRITICAL_MELT_FAILURE' && (
-        <div className="w-full bg-red-600 text-white font-bold py-3 px-4 shadow-lg border-b border-red-500 animate-pulse z-40 flex items-center justify-between glow-red">
+        <div className="w-full bg-red-600 text-white font-bold py-3 px-4 shadow-lg border-b border-red-500 z-40 flex items-center justify-between glow-red">
           <div className="flex items-center gap-3">
-            <div className="bg-red-800 p-1.5 rounded-full">
+            <div className="bg-red-800 p-1.5 rounded-full animate-bounce">
               <ShieldAlert className="text-white" size={20} />
             </div>
             <div>
@@ -407,10 +409,19 @@ export default function PredictiveIntelligencePlatform() {
               <p className="text-xs font-normal text-red-100 mt-0.5">
                 Prophet model has projected Aggregate System Strain exceeding the failure threshold (yhat &gt; 85) within the next 48 hours.
               </p>
+              {activeTicket && (
+                <div className="mt-2 text-xs font-semibold bg-red-950/70 border border-red-400/40 p-2 rounded-lg flex flex-col sm:flex-row gap-x-4 gap-y-1 text-red-200">
+                  <span>ServiceNow Incident: <strong className="text-white underline">{activeTicket.servicenow_ticket_id}</strong> (P1 - Critical)</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                    <span>Remediation Status: {activeTicket.remediation_status}</span>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
-          <span className="hidden md:inline-block bg-red-900/60 border border-red-400 text-xs px-3 py-1 rounded-md uppercase font-bold text-red-200">
-            Blast Radius: Critical
+          <span className="hidden md:inline-block bg-red-900/60 border border-red-400 text-xs px-3 py-1 rounded-md uppercase font-bold text-red-200 animate-pulse">
+            AWX Self-Healing Orchestration
           </span>
         </div>
       )}
@@ -741,6 +752,25 @@ export default function PredictiveIntelligencePlatform() {
                     <span className="text-slate-500 font-semibold">Asset (CMDB CI):</span>
                     <span className="font-bold text-slate-300 text-right">{selectedPoint.configuration_item || targetCi}</span>
                   </div>
+
+                  {activeTicket && (
+                    <div className="bg-slate-950/60 p-3 rounded-xl border border-red-950/30 space-y-2 text-xs">
+                      <div className="flex justify-between items-center">
+                        <span className="text-red-400 font-bold flex items-center gap-1">
+                          <ShieldAlert size={14} /> ServiceNow Ticket
+                        </span>
+                        <span className="text-white font-bold bg-red-950/60 border border-red-900/50 px-2 py-0.5 rounded text-[10px]">
+                          {activeTicket.servicenow_ticket_id}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 font-medium">
+                        Remediation Status:
+                        <span className="text-slate-200 block font-bold mt-1 pl-2 border-l border-indigo-500">
+                          {activeTicket.remediation_status}
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="bg-slate-950/40 p-3 rounded-xl border border-slate-900/60">

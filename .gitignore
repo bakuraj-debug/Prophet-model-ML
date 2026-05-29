@@ -31,3 +31,7 @@ dashboard/pnpm-debug.log*
 
 # Forecast outputs
 forecast_output.json
+
+# Local AIOps cache & database
+forecast_cache/
+melt_operational.db

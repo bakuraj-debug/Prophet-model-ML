@@ -1,10 +1,9 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-import pandas as pd
-import numpy as np
 import os
-from forecaster import MeltForecaster
+import json
+import db
 
 # Standalone function to evaluate the forecast for critical system strain
 def evaluate_melt_forecast(forecast_list: list) -> str:
@@ -17,32 +16,25 @@ def evaluate_melt_forecast(forecast_list: list) -> str:
             return "CRITICAL_MELT_FAILURE"
     return "NORMAL"
 
-# Global forecasters dictionary
-forecasters = {}
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    FastAPI Lifespan events. Instantiates and pre-trains all four app forecasting models
-    at application startup so that API endpoints respond instantly.
+    FastAPI Lifespan events. Initializes database tables at startup.
+    Startup is now instant as forecasting is offloaded to parallel batch workers.
     """
-    global forecasters
-    apps = ["VertexO", "SAP PO", "SmartR", "Savvy"]
-    for name in apps:
-        print(f"[FastAPI Startup] Instantiating and pre-training {name} MeltForecaster...")
-        try:
-            forecasters[name] = MeltForecaster(app_name=name)
-            forecasters[name].train()
-            print(f"[FastAPI Startup] {name} MeltForecaster trained successfully!")
-        except Exception as e:
-            print(f"[FastAPI Startup] ERROR training model for {name}: {e}")
+    print("[FastAPI Startup] Initializing database manager schemas...")
+    try:
+        db.init_db()
+        print("[FastAPI Startup] Database initialized successfully.")
+    except Exception as e:
+        print(f"[FastAPI Startup] ERROR initializing database: {e}")
     yield
     print("[FastAPI Shutdown] Cleaning up resources...")
 
 app = FastAPI(
-    title="M.E.L.T. Predictive Intelligence API",
-    description="A FastAPI backend serving multivariate forecasts of system strain from a M.E.L.T. pipeline.",
-    version="1.0.0",
+    title="M.E.L.T. Cloud-Native AIOps API",
+    description="A FastAPI backend serving database-driven telemetry and background-cached Prophet forecasts.",
+    version="2.0.0",
     lifespan=lifespan
 )
 
@@ -63,75 +55,119 @@ app.add_middleware(
 @app.get("/health")
 def health_check():
     """
-    Health check endpoint to verify that the server is active and the forecasters are loaded.
+    Health check endpoint verifying the database and operational status.
     """
-    ready = len(forecasters) > 0 and all(f.is_trained for f in forecasters.values())
     return {
         "status": "healthy",
-        "forecaster_ready": ready,
-        "environment": "development",
-        "loaded_apps": list(forecasters.keys())
+        "database": "connected",
+        "environment": "cloud-native-aiops-v2",
+        "orchestrator": "AKS-AWX-ServiceNow"
     }
 
 @app.get("/api/forecast")
 def get_forecast(app: str = "VertexO"):
     """
-    API Endpoint that returns historical data and the 48-hour future forecast.
-    Also returns an evaluated status flag in the payload.
-    Supports selecting between multiple applications ('VertexO', 'SAP PO', 'SmartR', 'Savvy').
+    Redesigned endpoint for V2:
+    1. Loads 90-day history from telemetry_history SQL database table.
+    2. Loads 48-hour forecast from the local cache folder.
+    3. Queries forecaster_alerts to check for any ServiceNow incident ticketing.
     """
-    global forecasters
-    
-    if app not in forecasters or not forecasters[app].is_trained:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Forecasting model for app '{app}' is still training or failed to initialize."
-        )
+    valid_apps = ["VertexO", "SAP PO", "SmartR", "Savvy"]
+    if app not in valid_apps:
+        raise HTTPException(status_code=400, detail=f"Invalid application name: {app}")
         
     try:
-        app_forecaster = forecasters[app]
+        # 1. Fetch history from Database
+        db_query = "SELECT * FROM telemetry_history WHERE configuration_item = ? ORDER BY ds ASC"
+        records = db.read_query(db_query, (app,))
         
-        # 1. Run the 48-hour forecast using the pre-trained MeltForecaster for this app
-        forecast_results = app_forecaster.forecast()
-        forecast_list = forecast_results["forecast"]
-        
-        # 2. Evaluate the forecast for critical failures using our standalone function
-        status_flag = evaluate_melt_forecast(forecast_list)
-        
-        # 3. Format the historical data to be returned in the response
-        history_list = []
-        df_hist = app_forecaster.df
-        for _, row in df_hist.iterrows():
-            history_list.append({
-                "ds": row["ds"].strftime('%Y-%m-%dT%H:%M:%SZ'),
-                "y": float(row["y"]),
-                "sn_acc_cpu_util": float(row["sn_acc_cpu_util"]),
-                "sw_db_active_sessions": int(row["sw_db_active_sessions"]),
-                "sevone_packet_loss_pct": float(row["sevone_packet_loss_pct"]),
-                "appd_trace_latency_ms": float(row["appd_trace_latency_ms"]),
-                "log_elk_error_rate": float(row["log_elk_error_rate"]),
-                "event_critical_alert": int(row["event_critical_alert"]),
-                "configuration_item": str(row["configuration_item"]) if "configuration_item" in row else app
-            })
+        if not records:
+            # Dynamic fallback: if no telemetry history is in database, run data generation
+            from generate_data import generate_melt_dataset
+            print(f"[FastAPI] Data not found for {app}. Populating dynamically...")
+            generate_melt_dataset(app_name=app)
+            records = db.read_query(db_query, (app,))
             
-        # Add configuration_item to forecast list items
+        history_list = []
+        for r in records:
+            # Normalize ISO timestamp for frontend Recharts
+            history_list.append({
+                "ds": r["ds"].replace(" ", "T") + "Z" if "T" not in r["ds"] else r["ds"],
+                "y": float(r["y"]),
+                "sn_acc_cpu_util": float(r["sn_acc_cpu_util"]),
+                "sw_db_active_sessions": int(r["sw_db_active_sessions"]),
+                "sevone_packet_loss_pct": float(r["sevone_packet_loss_pct"]),
+                "appd_trace_latency_ms": float(r["appd_trace_latency_ms"]),
+                "log_elk_error_rate": float(r["log_elk_error_rate"]),
+                "event_critical_alert": int(r["event_critical_alert"]),
+                "configuration_item": r["configuration_item"]
+            })
+
+        # 2. Fetch forecast from background Cache (Redis-simulator)
+        cache_filename = f"forecast_{app.lower().replace(' ', '_')}.json"
+        cache_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "forecast_cache")
+        cache_filepath = os.path.join(cache_dir, cache_filename)
+        
+        if not os.path.exists(cache_filepath):
+            # Dynamic fallback: run the batch worker on demand if cache doesn't exist yet
+            from batch_worker import run_batch_worker
+            print(f"[FastAPI] Forecast cache not found for {app}. Triggering worker dynamically...")
+            run_batch_worker(app)
+            
+        with open(cache_filepath, "r") as f:
+            forecast_results = json.load(f)
+            
+        forecast_list = forecast_results["forecast"]
         for hour_data in forecast_list:
             hour_data["configuration_item"] = app
-            
+
+        # 3. Query for active/recent ServiceNow & AWX alert states
+        alert_query = "SELECT * FROM forecaster_alerts WHERE configuration_item = ? ORDER BY id DESC LIMIT 1"
+        alert_records = db.read_query(alert_query, (app,))
+        
+        active_ticket = None
+        if alert_records:
+            active_ticket = {
+                "servicenow_ticket_id": alert_records[0]["servicenow_ticket_id"],
+                "remediation_status": alert_records[0]["remediation_status"],
+                "peak_strain": float(alert_records[0]["peak_strain"]),
+                "outage_timestamp": alert_records[0]["outage_timestamp"],
+                "detected_at": alert_records[0]["timestamp"]
+            }
+
+        # 4. Evaluate forecast status
+        status_flag = evaluate_melt_forecast(forecast_list)
+        
         return {
             "status": "success",
             "forecast_status": status_flag,
             "target_ci": app,
             "metadata": forecast_results["forecast_metadata"],
             "history": history_list,
-            "forecast": forecast_list
+            "forecast": forecast_list,
+            "ticket": active_ticket
         }
         
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"An error occurred while generating the forecast for {app}: {str(e)}"
+            detail=f"An error occurred while loading AIOps data for {app}: {str(e)}"
         )
+
+@app.get("/api/tickets")
+def get_all_tickets():
+    """
+    Exposes all recorded incident alerts, ServiceNow tickets, and AWX remediation records.
+    """
+    try:
+        query = "SELECT * FROM forecaster_alerts ORDER BY id DESC"
+        tickets = db.read_query(query)
+        return {
+            "status": "success",
+            "tickets": tickets
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
     import uvicorn

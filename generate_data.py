@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 import os
+import db
 
 def generate_melt_dataset(app_name="VertexO", filename=None, seed=42):
     """
@@ -127,9 +128,36 @@ def generate_melt_dataset(app_name="VertexO", filename=None, seed=42):
     # 4.5 Add Configuration Item (CI) column for CMDB integration
     df['configuration_item'] = app_name
     
-    # 5. Save dataset
+    # 5. Save dataset (Dual-Write: Save to flat CSV file)
     df.to_csv(filename, index=False)
-    print(f"Dataset successfully generated and saved to {filename}")
+    print(f"Dataset successfully generated and saved to CSV: {filename}")
+    
+    # 6. Dual-Write: Populate SQL database table (telemetry_history)
+    print(f"Dual-Writing dataset for {app_name} to database telemetry_history table...")
+    records = []
+    for idx, row in df.iterrows():
+        records.append((
+            row['ds'].strftime('%Y-%m-%d %H:%M:%S'),
+            row['configuration_item'],
+            float(row['sn_acc_cpu_util']),
+            int(row['sw_db_active_sessions']),
+            float(row['sevone_packet_loss_pct']),
+            float(row['appd_trace_latency_ms']),
+            float(row['log_elk_error_rate']),
+            int(row['event_critical_alert']),
+            float(row['y'])
+        ))
+    
+    db.execute_query("DELETE FROM telemetry_history WHERE configuration_item = ?", (app_name,))
+    db.execute_many("""
+        INSERT INTO telemetry_history (
+            ds, configuration_item, sn_acc_cpu_util, sw_db_active_sessions,
+            sevone_packet_loss_pct, appd_trace_latency_ms, log_elk_error_rate,
+            event_critical_alert, y
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, records)
+    print(f"Database write completed for {app_name} ({len(records)} records).")
+    
     print(f"Total Rows: {len(df)}")
     print(f"Maintenance hours: {is_maintenance.sum()} out of {len(df)}")
     print(f"Critical alert count: {df['event_critical_alert'].sum()}")
@@ -138,5 +166,7 @@ def generate_melt_dataset(app_name="VertexO", filename=None, seed=42):
     return df
 
 if __name__ == "__main__":
+    # Ensure tables are initialized first
+    db.init_db()
     for app in ["VertexO", "SAP PO", "SmartR", "Savvy"]:
         generate_melt_dataset(app_name=app)
