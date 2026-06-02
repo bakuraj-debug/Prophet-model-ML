@@ -1,0 +1,59 @@
+name: Deploy Backend Docker Image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'main.py'
+      - 'requirements.txt'
+      - 'Dockerfile'
+      - 'docker-compose.yml'
+      - '.github/workflows/deploy-backend.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          outputs: type=docker,dest=/tmp/image.tar
+
+      - name: Load Docker image
+        run: |
+          docker load --input /tmp/image.tar
+          docker tag prophet-api:latest prophet-api:$(git rev-parse --short HEAD)
+
+      - name: Export build artifacts
+        run: |
+          mkdir -p artifacts
+          docker save prophet-api:latest | gzip > artifacts/prophet-api-latest.tar.gz
+          docker save prophet-api:$(git rev-parse --short HEAD) | gzip > artifacts/prophet-api-$(git rev-parse --short HEAD).tar.gz
+
+      - name: Upload Docker images
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-images
+          path: artifacts/
+
+      - name: Log build completion
+        run: |
+          echo "Backend Docker image built successfully"
+          echo "Image: prophet-api:latest"
+          echo "Commit tag: prophet-api:$(git rev-parse --short HEAD)"
+          echo ""
+          echo "To deploy on your server:"
+          echo "1. Download the Docker image artifact"
+          echo "2. Load it: docker load < prophet-api-latest.tar.gz"
+          echo "3. Run: docker-compose up -d"

@@ -1,0 +1,55 @@
+# Version control
+.git
+.gitignore
+.github
+
+# Python
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+dist
+build
+.Python
+env/
+venv/
+*.egg
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Testing
+.pytest_cache
+.coverage
+htmlcov
+
+# Node (dashboard)
+dashboard/node_modules
+dashboard/dist
+dashboard/.env.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Temporary
+tmp/
+temp/
+*.tmp
+
+# Documentation
+*.md
+README.md
+DEPLOYMENT_GUIDE.md
+
+# Testing files
+test_*.py
+*_test.py
